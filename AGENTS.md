@@ -197,6 +197,12 @@ clone**, e.g. `~/.local/share/nvim/lazy/freight.ml/`, and launches
   `build = "dune build"` to the plugin spec, or rebuild the clone by hand.
 - A running nvim holds the old process in memory. After a rebuild, run
   `:FreightRestart` (or restart nvim) to relaunch the new binary.
+- Binary selection (`resolve` in `lua/freight.lua`): `g:freight_executable`,
+  then the release binary in `stdpath("data")/freight` if its version stamp
+  matches `M.version`. A stamp for another version means the plugin was updated:
+  `start()` downloads the matching release instead of falling back to `_build`.
+  `_build` is used only if no release binary was ever installed. Covered by
+  `test/nvim_resolve.sh`.
 
 ## End-to-end verification
 

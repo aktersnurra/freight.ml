@@ -6,7 +6,8 @@
 -- one matching the current platform.
 --
 -- Resolution order used by freight.lua: g:freight_executable, then a binary
--- installed here, then a local `dune build` tree (the dev loop).
+-- installed here (re-downloaded when its version stamp differs from M.version),
+-- then a local `dune build` tree only if nothing was ever installed here.
 
 local M = {}
 

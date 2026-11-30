@@ -55,8 +55,8 @@ function M.check()
         ok("installed release binary is up to date (" .. v .. ")")
       else
         warn("installed binary is " .. tostring(v) .. ", plugin expects " .. install.version, {
-          "Run :FreightInstall! to fetch the matching binary,",
-          "then :FreightRestart",
+          ":FreightRestart downloads the matching binary,",
+          "or run :FreightInstall! and then :FreightRestart",
         })
       end
     else

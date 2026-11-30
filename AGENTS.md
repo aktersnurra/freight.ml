@@ -182,7 +182,9 @@ Releasing means bumping `M.version` in `lua/freight/install.lua` (plus a
 every push to `master`: if that version has no tag yet, it tags the commit and
 calls `release.yml`, which builds the binaries and publishes the GitHub release.
 Don't push the tag by hand as well. A manually pushed `v*` tag still works on
-its own (the tag workflow then sees it exists and does nothing).
+its own (the tag workflow then sees it exists and does nothing). If a release
+run fails partway, the tag exists without a release; the next push to `master`
+releases it again from that tag.
 
 ## Running it in Neovim (why "my fix didn't work")
 

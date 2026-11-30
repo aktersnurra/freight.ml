@@ -32,7 +32,8 @@ jobs:
             asset: freight-linux-x86_64
           - runner: ubuntu-22.04-arm
             asset: freight-linux-aarch64
-          - runner: macos-14
+          # macos-14 was retired by GitHub; macos-15 is also arm64.
+          - runner: macos-15
             asset: freight-macos-aarch64
     runs-on: ${{ matrix.runner }}
     steps:

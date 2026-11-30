@@ -1461,6 +1461,109 @@ let test_response_store_malformed_json _ =
   let src = Freight.Response_store.source store in
   assert_equal None (src "login.response.body.token")
 
+let store_of ~name ~body ~headers =
+  Freight.Response_store.record ~name (store_response ~body ~headers)
+    Freight.Response_store.empty
+
+let test_response_store_plain_text_whole_body _ =
+  let src = Freight.Response_store.source (store_of ~name:"auth" ~body:"  tok-123\n" ~headers:[]) in
+  assert_equal (Some "tok-123") (src "auth.response.body")
+
+let test_response_store_plain_text_path_unresolved _ =
+  let src = Freight.Response_store.source (store_of ~name:"auth" ~body:"tok-123" ~headers:[]) in
+  assert_equal None (src "auth.response.body.token")
+
+let test_response_store_empty_body_unresolved _ =
+  let src = Freight.Response_store.source (store_of ~name:"auth" ~body:" \n" ~headers:[]) in
+  assert_equal None (src "auth.response.body")
+
+let test_response_store_json_string_body _ =
+  (* A JSON string literal body is JSON: the empty path yields its value. *)
+  let src = Freight.Response_store.source (store_of ~name:"auth" ~body:{|"tok-123"|} ~headers:[]) in
+  assert_equal (Some "tok-123") (src "auth.response.body")
+
+let test_plain_text_body_in_header _ =
+  let store = store_of ~name:"auth" ~body:"tok-123\n" ~headers:[] in
+  let resolver = Freight.Resolver.make [ Freight.Response_store.source store ] in
+  assert_equal "Bearer tok-123"
+    (Freight.Resolver.resolve resolver "Bearer {{auth.response.body}}")
+
+let contains ~sub s =
+  let n = String.length sub and m = String.length s in
+  let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in
+  go 0
+
+let explain store ref =
+  match Freight.Response_store.explain store ref with
+  | Some reason -> reason
+  | None -> assert_failure ("expected an explanation for " ^ ref)
+
+let assert_mentions reason subs =
+  List.iter
+    (fun sub -> assert_bool (Printf.sprintf "%S should mention %S" reason sub) (contains ~sub reason))
+    subs
+
+let test_explain_no_stored_response _ =
+  let store = store_of ~name:"other" ~body:"{}" ~headers:[] in
+  assert_mentions (explain store "auth.response.body")
+    [ "no stored response named \"auth\""; "# @name auth"; ":FreightRestart"; "stored: other" ]
+
+let test_explain_non_json_body _ =
+  let store = store_of ~name:"auth" ~body:"tok-123" ~headers:[] in
+  assert_mentions (explain store "auth.response.body.token")
+    [ "not JSON"; "{{auth.response.body}}" ]
+
+let test_explain_empty_body _ =
+  let store = store_of ~name:"auth" ~body:"" ~headers:[] in
+  assert_mentions (explain store "auth.response.body") [ "empty" ]
+
+let test_explain_missing_top_level_key _ =
+  let store = store_of ~name:"auth" ~body:{|{"access_token":"x","expires_in":3600}|} ~headers:[] in
+  assert_mentions (explain store "auth.response.body.token")
+    [ "no key \"token\""; "top level"; "access_token, expires_in" ]
+
+let test_explain_missing_nested_key _ =
+  let store = store_of ~name:"auth" ~body:{|{"data":{"jwt":"x"}}|} ~headers:[] in
+  assert_mentions (explain store "auth.response.body.data.token")
+    [ "no key \"token\""; "`data`"; "keys: jwt" ]
+
+let test_explain_index_out_of_range _ =
+  let store = store_of ~name:"list" ~body:{|{"items":[1]}|} ~headers:[] in
+  assert_mentions (explain store "list.response.body.items[3]")
+    [ "index 3"; "`items`"; "length 1" ]
+
+let test_explain_non_scalar_leaf _ =
+  let store = store_of ~name:"auth" ~body:{|{"data":{"jwt":"x"}}|} ~headers:[] in
+  assert_mentions (explain store "auth.response.body.data") [ "an object"; "keys: jwt" ]
+
+let test_explain_missing_header _ =
+  let store = store_of ~name:"auth" ~body:"" ~headers:[ ("Content-Type", "text/plain") ] in
+  assert_mentions (explain store "auth.response.headers.X-Token")
+    [ "no header \"X-Token\""; "Content-Type" ]
+
+let test_explain_not_a_response_ref _ =
+  assert_equal None (Freight.Response_store.explain Freight.Response_store.empty "host")
+
+let test_explain_resolved_ref _ =
+  let store = store_of ~name:"auth" ~body:"tok" ~headers:[] in
+  assert_equal None (Freight.Response_store.explain store "auth.response.body")
+
+let test_explain_long_key_list_truncated _ =
+  let fields = List.init 15 (fun i -> Printf.sprintf {|"k%02d":1|} i) in
+  let store = store_of ~name:"big" ~body:("{" ^ String.concat "," fields ^ "}") ~headers:[] in
+  assert_mentions (explain store "big.response.body.nope") [ "k09"; "(5 more)" ]
+
+let test_json_path_negative_index_is_total _ =
+  let json = Yojson.Safe.from_string {|{"items":[1,2]}|} in
+  assert_equal None (Freight.Json_path.lookup json (Freight.Json_path.parse "items[-1]"));
+  assert_equal None (Freight.Json_path.lookup json (Freight.Json_path.parse "items.-1"))
+
+let test_response_store_negative_index_is_total _ =
+  let store = store_of ~name:"list" ~body:{|{"items":[1,2]}|} ~headers:[] in
+  assert_equal None (Freight.Response_store.source store "list.response.body.items[-1]");
+  assert_bool "explains without raising"
+    (Freight.Response_store.explain store "list.response.body.items[-1]" <> None)
+
 let test_substitute_request_with_resolver _ =
   let store = Freight.Response_store.record ~name:"login"
       (store_response ~body:{|{"data":{"id":"xyz"}}|} ~headers:[])
@@ -1551,6 +1654,49 @@ let test_file_variables_literal _ =
   | Ok request -> assert_equal "https://example.test/{{y}}" request.url
   | Error _ -> assert_failure "could not resolve literal file variable"
 
+let resolved_url source =
+  let cursor_line =
+    List.length (String.split_on_char '\n' source) - 1
+  in
+  match Freight.Resolve.at_cursor ~source ~cursor_line ~env:Freight.Env.empty with
+  | Ok request -> request.Freight.Ast.url
+  | Error _ -> assert_failure "could not resolve request"
+
+let test_file_variables_expand_earlier _ =
+  assert_equal ~printer:Fun.id "https://staging.example.test/v2/x"
+    (resolved_url
+       "@stage = staging\n@host = {{stage}}.example.test\n@base = https://{{host}}/v2\nGET {{base}}/x")
+
+let test_file_variables_expand_across_blocks _ =
+  assert_equal ~printer:Fun.id "https://h.test/x"
+    (resolved_url "@host = h.test\n###\n@base = https://{{host}}\nGET {{base}}/x")
+
+let test_file_variables_redefine_with_self _ =
+  assert_equal ~printer:Fun.id "https://h.test/v1/v2"
+    (resolved_url "@base = https://h.test/v1\n@base = {{base}}/v2\nGET {{base}}")
+
+let test_file_variables_self_reference_without_earlier_stays_literal _ =
+  (* No earlier declaration: no cycle, the ref stays literal and is reported. *)
+  assert_equal ~printer:Fun.id "{{a}}/x" (resolved_url "@a = {{a}}/x\nGET {{a}}")
+
+let test_file_variables_mutual_reference_no_cycle _ =
+  (* a sees no b yet; b sees the (literal) a. Neither loops. *)
+  let source = "@a = {{b}}\n@b = {{a}}\nGET https://t/{{a}}/{{b}}" in
+  assert_equal ~printer:Fun.id "https://t/{{b}}/{{b}}" (resolved_url source)
+
+let test_file_variables_expansion_single_pass _ =
+  (* An inserted value that itself contains {{...}} is not re-scanned. *)
+  match Freight.Parser.parse_variables "@a = {{later}}\n@c = <{{a}}>\n@later = boom\n" with
+  | Ok vars -> assert_equal (Some "<{{later}}>") (List.assoc_opt "c" vars)
+  | Error error -> assert_failure error.message
+
+let test_file_variables_env_refs_stay_literal _ =
+  (* Only earlier declarations expand inside a value; .env refs are left for the
+     request-time pass, which does not re-scan, so they report as unresolved. *)
+  match Freight.Parser.parse_variables "@host = {{staginghost}}\n" with
+  | Ok vars -> assert_equal (Some "{{staginghost}}") (List.assoc_opt "host" vars)
+  | Error error -> assert_failure error.message
+
 let test_file_variables_reject_orphan_metadata _ =
   List.iter
     (fun directive ->
@@ -1571,7 +1717,14 @@ let test_file_variables_reject_orphan_metadata _ =
 let file_variable_tests =
   [ "file variables" >:: test_file_variables
   ; "same-block declarations" >:: test_file_variables_same_block
-  ; "literal declaration values" >:: test_file_variables_literal
+  ; "forward references stay literal" >:: test_file_variables_literal
+  ; "expand earlier declarations" >:: test_file_variables_expand_earlier
+  ; "expand across blocks" >:: test_file_variables_expand_across_blocks
+  ; "redefine using previous value" >:: test_file_variables_redefine_with_self
+  ; "self reference stays literal" >:: test_file_variables_self_reference_without_earlier_stays_literal
+  ; "mutual reference has no cycle" >:: test_file_variables_mutual_reference_no_cycle
+  ; "expansion is single pass" >:: test_file_variables_expansion_single_pass
+  ; "env refs stay literal in declarations" >:: test_file_variables_env_refs_stay_literal
   ; "variables only" >:: test_file_variables_only
   ; "malformed variables" >:: test_file_variables_malformed
   ; "orphan request metadata" >:: test_file_variables_reject_orphan_metadata
@@ -1726,6 +1879,24 @@ let suite =
          "response_store_missing_path" >:: test_response_store_missing_path;
          "response_store_unknown_name" >:: test_response_store_unknown_name;
          "response_store_malformed_json" >:: test_response_store_malformed_json;
+         "response_store_plain_text_whole_body" >:: test_response_store_plain_text_whole_body;
+         "response_store_plain_text_path_unresolved" >:: test_response_store_plain_text_path_unresolved;
+         "response_store_empty_body_unresolved" >:: test_response_store_empty_body_unresolved;
+         "response_store_json_string_body" >:: test_response_store_json_string_body;
+         "plain_text_body_in_header" >:: test_plain_text_body_in_header;
+         "explain_no_stored_response" >:: test_explain_no_stored_response;
+         "explain_non_json_body" >:: test_explain_non_json_body;
+         "explain_empty_body" >:: test_explain_empty_body;
+         "explain_missing_top_level_key" >:: test_explain_missing_top_level_key;
+         "explain_missing_nested_key" >:: test_explain_missing_nested_key;
+         "explain_index_out_of_range" >:: test_explain_index_out_of_range;
+         "explain_non_scalar_leaf" >:: test_explain_non_scalar_leaf;
+         "explain_missing_header" >:: test_explain_missing_header;
+         "explain_not_a_response_ref" >:: test_explain_not_a_response_ref;
+         "explain_resolved_ref" >:: test_explain_resolved_ref;
+         "explain_long_key_list_truncated" >:: test_explain_long_key_list_truncated;
+         "json_path_negative_index_is_total" >:: test_json_path_negative_index_is_total;
+         "response_store_negative_index_is_total" >:: test_response_store_negative_index_is_total;
          "substitute_request_with_resolver" >:: test_substitute_request_with_resolver;
          "unresolved_request_with_resolver" >:: test_unresolved_request_with_resolver;
        ]

@@ -103,12 +103,22 @@ for single-run and the run-all loop):
 3. **Response chaining** — `Response_store.source` (`lib/response_store.ml`):
    `{{name.response.body.<jsonpath>}}` (nested + arrays via `Json_path`:
    `data.items[0].id`, `.n` or `[n]`) and `{{name.response.headers.<h>}}`
-   (case-insensitive). Lives in `State.responses`, updated by `record_response`.
+   (case-insensitive). A non-JSON body is available whole (trimmed) via the
+   empty path `{{name.response.body}}`. `Response_store.explain` says *why* a
+   response ref failed (no stored response / non-JSON or empty body / missing
+   key with the keys listed / missing header); `handlers.ml`'s `unresolved_reason`
+   uses it to build the per-variable error.
+   Lives in `State.responses`, updated by `record_response`.
    Do **not** reintroduce flat-env injection of `*.response.*` keys.
 4. **File variables** — `@name = value` in request preambles, including a
    declarations-only block before the first `###`. Parsed into `Ast.http_file.variables`,
    overlaid on the env for each command; never stored in session state. Last declaration
-   wins across the file; values remain literal under single-pass substitution.
+   wins across the file. A value's `{{…}}` expands against **earlier declarations
+   only** (in `Parser.prepare_source`, via `Env.substitute`), so no cycles; forward,
+   `.env` and other refs stay literal and fail fast at request time. Because the
+   unresolved check runs on the *substituted* request, `unresolved_reason` first
+   looks for the declaration whose value carried the ref and names it. Single
+   pass — no re-scanning.
 5. **`.env`** — `Env.source` (`lib/env.ml`): plain `.env`/`.env.<active>`/`.env.local`.
 6. **OS fallback** — `os_env_source` (bin): a bare `{{VAR}}` absent above falls
    back to the OS environment. Last, so `.env` wins over the shell.

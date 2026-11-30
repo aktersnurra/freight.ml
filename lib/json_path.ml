@@ -17,14 +17,16 @@ let parse path =
          (* A bracketed segment [n] is an array index when n is an integer;
             anything else (including a malformed [abc]) is treated as a literal
             field so [parse] is total and never raises on user input. *)
+         (* Negative "indices" are literal fields too: List.nth_opt raises on
+            a negative index, which would take down the RPC process. *)
          if n >= 2 && segment.[0] = '[' && segment.[n - 1] = ']' then
            match int_of_string_opt (String.sub segment 1 (n - 2)) with
-           | Some i -> Index i
-           | None -> Field segment
+           | Some i when i >= 0 -> Index i
+           | _ -> Field segment
          else
            match int_of_string_opt segment with
-           | Some i -> Index i
-           | None -> Field segment)
+           | Some i when i >= 0 -> Index i
+           | _ -> Field segment)
 
 let scalar_to_string = function
   | `String s -> Some s
@@ -48,7 +50,7 @@ let rec walk json = function
   | Index i :: rest -> (
       match json with
       | `List items -> (
-          match List.nth_opt items i with
+          match if i < 0 then None else List.nth_opt items i with
           | Some json -> walk json rest
           | None -> None)
       | _ -> None)

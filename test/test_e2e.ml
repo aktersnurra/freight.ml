@@ -96,6 +96,33 @@ let test_e2e_deep_chaining_and_float _ =
     resolved.Freight.Ast.url;
   assert_equal [] (Freight.Resolve.unresolved_request_r resolver next)
 
+(* ── Plain-text body chains whole, and lands on the wire as a header ───── *)
+
+let test_e2e_plain_text_token_chains _ =
+  let token_server =
+    Mock_server.start (fun _ ->
+        Mock_server.raw_response ~headers:[ ("Content-Type", "text/plain") ] "tok-123\n")
+  in
+  let response = run_against token_server (base_request ~url:(Mock_server.url token_server "/token")) in
+  let store =
+    Freight.Response_store.record ~name:"auth" response Freight.Response_store.empty
+  in
+  let resolver = Freight.Resolver.make [ Freight.Response_store.source store ] in
+  let api = Mock_server.start (fun _ -> Mock_server.json_response "{}") in
+  let next =
+    { (base_request ~url:(Mock_server.url api "/me")) with
+      headers = [ ("Authorization", "Bearer {{auth.response.body}}") ]
+    }
+  in
+  let resolved = Freight.Resolve.substitute_request_r resolver next in
+  assert_equal [] (Freight.Resolve.unresolved_request_r resolver next);
+  ignore (run_against api resolved);
+  match Mock_server.requests api with
+  | [ recorded ] ->
+    assert_equal ~printer:(Option.value ~default:"<none>") (Some "Bearer tok-123")
+      (Mock_server.header recorded "authorization")
+  | _ -> assert_failure "expected exactly one request"
+
 (* ── What freight SENT: headers + inline JSON body arrive intact ─────────── *)
 
 let test_e2e_records_request_body_and_headers _ =
@@ -246,6 +273,7 @@ let suite =
   "e2e"
   >::: [ "e2e_get_and_parse" >:: test_e2e_get_and_parse
        ; "e2e_deep_chaining_and_float" >:: test_e2e_deep_chaining_and_float
+       ; "e2e_plain_text_token_chains" >:: test_e2e_plain_text_token_chains
        ; "e2e_records_request_body_and_headers" >:: test_e2e_records_request_body_and_headers
        ; "e2e_multipart_upload" >:: test_e2e_multipart_upload
        ; "e2e_save_binary_body_byte_identical" >:: test_e2e_save_binary_body_byte_identical

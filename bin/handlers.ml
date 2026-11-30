@@ -24,13 +24,80 @@ let show_error message =
        ~filetype:"freight"
        ~lines:(Request_view.render_message ~title:"Error" ~body:[ message ]))
 
+(* Why one [{{ref}}] did not resolve. The unresolved check scans the request
+   AFTER substitution, so a ref may have been typed in the request or carried in
+   from an @ declaration's value, which only expands earlier @ declarations.
+   Name the declaration first; otherwise response references get a specific
+   diagnosis from [Response_store.explain], and the rest are classified by which
+   source would have owned them. [variables] are the file's declarations. *)
+let unresolved_reason state ~variables reference =
+  let carrier =
+    List.find_map
+      (fun (name, value) ->
+        let refs = Freight.Resolver.unresolved (Freight.Resolver.make []) value in
+        if List.mem reference refs then Some name else None)
+      variables
+  in
+  match carrier with
+  | Some name when List.mem_assoc reference variables ->
+    Printf.sprintf
+      "comes from the value of @%s, and @%s is not declared before it — a \
+       declaration can only reference earlier ones"
+      name reference
+  | Some name ->
+    Printf.sprintf
+      "comes from the value of @%s — @ declarations only expand earlier @ \
+       declarations, not .env, generated or response values; use {{%s}} in the \
+       request directly"
+      name reference
+  | None -> (
+    match Freight.Response_store.explain state.State.responses reference with
+    | Some reason -> reason
+    | None ->
+      let prefixed p =
+        String.length reference > String.length p
+        && String.sub reference 0 (String.length p) = p
+      in
+      if prefixed "$env." then
+        Printf.sprintf "OS environment variable %s is not set"
+          (String.sub reference 5 (String.length reference - 5))
+      else if prefixed "$" then
+        "unknown generated value (supported: $uuid, $timestamp, $isoTimestamp, \
+         $randomInt[:min:max])"
+      else
+        let env_files =
+          match state.State.active_env with
+          | None | Some "" -> ".env / .env.local"
+          | Some name -> Printf.sprintf ".env / .env.%s / .env.local" name
+        in
+        Printf.sprintf "not set by an @%s declaration, %s, or the OS environment"
+          reference env_files)
+
 (* Variables left as literal [{{...}}] in an already-substituted request will be
-   shipped verbatim to curl and fail cryptically, so report them up front. *)
-let unresolved_message unresolved =
-  let names = String.concat ", " unresolved in
-  Printf.sprintf
-    "Unresolved variables: %s — run the request that defines them first, or add them to .env."
-    names
+   shipped verbatim to curl and fail cryptically, so report them up front, one
+   line per variable with the reason. *)
+let unresolved_lines state ~variables unresolved =
+  "Unresolved variables:"
+  :: List.map
+       (fun reference ->
+         Printf.sprintf "  {{%s}}: %s" reference
+           (unresolved_reason state ~variables reference))
+       unresolved
+
+(* Single-line form for the run-all summary, which shows one line per request. *)
+let unresolved_message state ~variables unresolved =
+  "Unresolved "
+  ^ String.concat "; "
+      (List.map
+         (fun reference ->
+           Printf.sprintf "{{%s}}: %s" reference
+             (unresolved_reason state ~variables reference))
+         unresolved)
+
+let declared_variables source =
+  match Freight.Parser.parse_variables source with
+  | Ok variables -> variables
+  | Error _ -> []
 
 let current_source () =
   let buf = Freight_effect.current_buffer () in
@@ -353,7 +420,13 @@ let freight_run state =
     let unresolved =
       Freight.Resolve.unresolved_request Freight.Env.empty request
     in
-    show_error_state state (unresolved_message unresolved)
+    ignore
+      (show_or_update state
+         ~name:"freight://error"
+         ~filetype:"freight"
+         ~lines:(Request_view.render_message ~title:"Error"
+                   ~body:(unresolved_lines state ~variables:(declared_variables source)
+                            unresolved)))
   | Ok request ->
     (* Resolve a save target's path against the .http file's directory so both
        the no-clobber check and curl's [-o] point at the right file. *)
@@ -480,7 +553,7 @@ let freight_run_all state =
             results :=
               State.Run_all_failure
                 { line_number; source_buffer; source_window; source_line
-                ; request; message = unresolved_message unresolved; response = None }
+                ; request; message = unresolved_message state ~variables:file.variables unresolved; response = None }
               :: !results
           else begin
           let invocation = Freight.Executor.to_curl ~cookie_jar:(State.cookie_jar state buf) request in

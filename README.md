@@ -198,8 +198,28 @@ other buffers. Declaration lines inside request bodies remain body text. Request
 in a declarations-only block.
 
 Names may contain letters, digits, `_`, `-`, and `.`. Values are trimmed, may be
-empty, and may contain `=`. Like `.env` values, they are literal: substitution is
-a single pass, so references inside declaration values are not expanded.
+empty, and may contain `=`.
+
+A declaration value may reference declarations **above** it in the file:
+
+```http
+@stage = staging
+@host = {{stage}}.example.com
+@baseUrl = https://{{host}}/v2
+# extend the previous value
+@baseUrl = {{baseUrl}}/beta
+```
+
+Only earlier `@` declarations are expanded, so cycles can't happen. A reference
+to a later declaration, a `.env` variable, a generated value (`{{$uuid}}`) or a
+response stays literal, and the request fails fast with an error naming the
+declaration it came from — use such references in the request itself instead.
+Expansion is a single pass: an inserted value is never re-scanned for further
+`{{…}}`.
+
+Each value is fixed where it is declared. With `@host = a`, then
+`@url = {{host}}/x`, then `@host = b`, a request sees `{{url}}` as `a/x` but
+`{{host}}` as `b` (the last declaration of a name wins).
 
 ### Multipart uploads
 
@@ -333,6 +353,24 @@ Authorization: Bearer {{login.response.body.token}}
 Paths use dotted keys, `[n]` or `.n` array indices, and resolve lazily against
 the stored response. A path that is missing or points at a non-scalar reports as
 an unresolved variable — the request fails fast instead of shelling out to curl.
+
+A body that isn't JSON (say, a token endpoint that returns a bare string) is
+available whole, trimmed, as `{{name.response.body}}`:
+
+```http
+# @name auth
+POST {{BASE_URL}}/token
+
+###
+
+GET {{BASE_URL}}/me
+Authorization: Bearer {{auth.response.body}}
+```
+
+When a reference can't be resolved, the error says why, one line per variable:
+no stored response under that name (it wasn't run, or `:FreightRestart` cleared
+it), a non-JSON or empty body, a missing key or index (with the keys or length
+available where the path stopped), or a missing header (with the headers present).
 
 ## Architecture
 

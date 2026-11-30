@@ -113,7 +113,10 @@ for single-run and the run-all loop):
 4. **File variables** — `@name = value` in request preambles, including a
    declarations-only block before the first `###`. Parsed into `Ast.http_file.variables`,
    overlaid on the env for each command; never stored in session state. Last declaration
-   wins across the file; values remain literal under single-pass substitution.
+   wins across the file. A value's `{{…}}` expands against **earlier declarations
+   only** (in `Parser.prepare_source`, via `Env.substitute`), so no cycles; forward,
+   `.env` and other refs stay literal and fail fast at request time (the error
+   says when a ref names a later declaration). Single pass — no re-scanning.
 5. **`.env`** — `Env.source` (`lib/env.ml`): plain `.env`/`.env.<active>`/`.env.local`.
 6. **OS fallback** — `os_env_source` (bin): a bare `{{VAR}}` absent above falls
    back to the OS environment. Last, so `.env` wins over the shell.

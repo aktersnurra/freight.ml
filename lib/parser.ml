@@ -27,7 +27,10 @@ let split_blocks lines =
 
 (* Only leading metadata may declare file variables. Replace declarations with
    blank lines so request spans and parse diagnostics retain source coordinates.
-   Values are literal, as with .env; the resolver still makes a single pass. *)
+   A value's {{refs}} expand against EARLIER declarations only (file order,
+   across blocks), so cycles are impossible by construction: a forward or
+   unknown ref (incl. a .env name) stays literal and is reported at request
+   time. Expansion is single pass; inserted values are never re-scanned. *)
 let prepare_source source =
   let valid_name name =
     name <> ""
@@ -54,6 +57,7 @@ let prepare_source source =
                String.sub trimmed (index + 1) (String.length trimmed - index - 1)
                |> trim
              in
+             let data = Env.substitute env data in
              prepare_block (Env.add env ~key ~data) true ("" :: acc)
                (line_number + 1) rest
          | None ->

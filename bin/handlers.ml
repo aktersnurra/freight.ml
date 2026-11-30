@@ -27,7 +27,7 @@ let show_error message =
 (* Why one [{{ref}}] did not resolve. Response references get a specific
    diagnosis from [Response_store.explain]; everything else is classified by
    which source would have owned it. *)
-let unresolved_reason state reference =
+let unresolved_reason state ~declared reference =
   match Freight.Response_store.explain state.State.responses reference with
   | Some reason -> reason
   | None ->
@@ -41,6 +41,11 @@ let unresolved_reason state reference =
     else if prefixed "$" then
       "unknown generated value (supported: $uuid, $timestamp, $isoTimestamp, \
        $randomInt[:min:max])"
+    else if List.mem reference declared then
+      Printf.sprintf
+        "@%s is declared, but after the declaration that uses it — a declaration \
+         can only reference earlier ones"
+        reference
     else
       let env_files =
         match state.State.active_env with
@@ -53,21 +58,26 @@ let unresolved_reason state reference =
 (* Variables left as literal [{{...}}] in an already-substituted request will be
    shipped verbatim to curl and fail cryptically, so report them up front, one
    line per variable with the reason. *)
-let unresolved_lines state unresolved =
+let unresolved_lines state ~declared unresolved =
   "Unresolved variables:"
   :: List.map
        (fun reference ->
-         Printf.sprintf "  {{%s}}: %s" reference (unresolved_reason state reference))
+         Printf.sprintf "  {{%s}}: %s" reference (unresolved_reason state ~declared reference))
        unresolved
 
 (* Single-line form for the run-all summary, which shows one line per request. *)
-let unresolved_message state unresolved =
+let unresolved_message state ~declared unresolved =
   "Unresolved "
   ^ String.concat "; "
       (List.map
          (fun reference ->
-           Printf.sprintf "{{%s}}: %s" reference (unresolved_reason state reference))
+           Printf.sprintf "{{%s}}: %s" reference (unresolved_reason state ~declared reference))
          unresolved)
+
+let declared_names source =
+  match Freight.Parser.parse_variables source with
+  | Ok variables -> List.map fst variables
+  | Error _ -> []
 
 let current_source () =
   let buf = Freight_effect.current_buffer () in
@@ -395,7 +405,8 @@ let freight_run state =
          ~name:"freight://error"
          ~filetype:"freight"
          ~lines:(Request_view.render_message ~title:"Error"
-                   ~body:(unresolved_lines state unresolved)))
+                   ~body:(unresolved_lines state ~declared:(declared_names source)
+                            unresolved)))
   | Ok request ->
     (* Resolve a save target's path against the .http file's directory so both
        the no-clobber check and curl's [-o] point at the right file. *)
@@ -522,7 +533,7 @@ let freight_run_all state =
             results :=
               State.Run_all_failure
                 { line_number; source_buffer; source_window; source_line
-                ; request; message = unresolved_message state unresolved; response = None }
+                ; request; message = unresolved_message state ~declared:(List.map fst file.variables) unresolved; response = None }
               :: !results
           else begin
           let invocation = Freight.Executor.to_curl ~cookie_jar:(State.cookie_jar state buf) request in

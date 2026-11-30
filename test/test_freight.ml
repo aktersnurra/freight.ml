@@ -1643,6 +1643,49 @@ let test_file_variables_literal _ =
   | Ok request -> assert_equal "https://example.test/{{y}}" request.url
   | Error _ -> assert_failure "could not resolve literal file variable"
 
+let resolved_url source =
+  let cursor_line =
+    List.length (String.split_on_char '\n' source) - 1
+  in
+  match Freight.Resolve.at_cursor ~source ~cursor_line ~env:Freight.Env.empty with
+  | Ok request -> request.Freight.Ast.url
+  | Error _ -> assert_failure "could not resolve request"
+
+let test_file_variables_expand_earlier _ =
+  assert_equal ~printer:Fun.id "https://staging.example.test/v2/x"
+    (resolved_url
+       "@stage = staging\n@host = {{stage}}.example.test\n@base = https://{{host}}/v2\nGET {{base}}/x")
+
+let test_file_variables_expand_across_blocks _ =
+  assert_equal ~printer:Fun.id "https://h.test/x"
+    (resolved_url "@host = h.test\n###\n@base = https://{{host}}\nGET {{base}}/x")
+
+let test_file_variables_redefine_with_self _ =
+  assert_equal ~printer:Fun.id "https://h.test/v1/v2"
+    (resolved_url "@base = https://h.test/v1\n@base = {{base}}/v2\nGET {{base}}")
+
+let test_file_variables_self_reference_without_earlier_stays_literal _ =
+  (* No earlier declaration: no cycle, the ref stays literal and is reported. *)
+  assert_equal ~printer:Fun.id "{{a}}/x" (resolved_url "@a = {{a}}/x\nGET {{a}}")
+
+let test_file_variables_mutual_reference_no_cycle _ =
+  (* a sees no b yet; b sees the (literal) a. Neither loops. *)
+  let source = "@a = {{b}}\n@b = {{a}}\nGET https://t/{{a}}/{{b}}" in
+  assert_equal ~printer:Fun.id "https://t/{{b}}/{{b}}" (resolved_url source)
+
+let test_file_variables_expansion_single_pass _ =
+  (* An inserted value that itself contains {{...}} is not re-scanned. *)
+  match Freight.Parser.parse_variables "@a = {{later}}\n@c = <{{a}}>\n@later = boom\n" with
+  | Ok vars -> assert_equal (Some "<{{later}}>") (List.assoc_opt "c" vars)
+  | Error error -> assert_failure error.message
+
+let test_file_variables_env_refs_stay_literal _ =
+  (* Only earlier declarations expand inside a value; .env refs are left for the
+     request-time pass, which does not re-scan, so they report as unresolved. *)
+  match Freight.Parser.parse_variables "@host = {{staginghost}}\n" with
+  | Ok vars -> assert_equal (Some "{{staginghost}}") (List.assoc_opt "host" vars)
+  | Error error -> assert_failure error.message
+
 let test_file_variables_reject_orphan_metadata _ =
   List.iter
     (fun directive ->
@@ -1663,7 +1706,14 @@ let test_file_variables_reject_orphan_metadata _ =
 let file_variable_tests =
   [ "file variables" >:: test_file_variables
   ; "same-block declarations" >:: test_file_variables_same_block
-  ; "literal declaration values" >:: test_file_variables_literal
+  ; "forward references stay literal" >:: test_file_variables_literal
+  ; "expand earlier declarations" >:: test_file_variables_expand_earlier
+  ; "expand across blocks" >:: test_file_variables_expand_across_blocks
+  ; "redefine using previous value" >:: test_file_variables_redefine_with_self
+  ; "self reference stays literal" >:: test_file_variables_self_reference_without_earlier_stays_literal
+  ; "mutual reference has no cycle" >:: test_file_variables_mutual_reference_no_cycle
+  ; "expansion is single pass" >:: test_file_variables_expansion_single_pass
+  ; "env refs stay literal in declarations" >:: test_file_variables_env_refs_stay_literal
   ; "variables only" >:: test_file_variables_only
   ; "malformed variables" >:: test_file_variables_malformed
   ; "orphan request metadata" >:: test_file_variables_reject_orphan_metadata

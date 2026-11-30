@@ -471,11 +471,11 @@ let test_freight_run_chaining_survives_across_runs _ =
         | _ -> false)
        calls)
 
-let run_with_output state ~lines ~output =
+let run_with_output ?(row = 1) state ~lines ~output =
   let config =
     { Test_runtime_fake.default_config with
       buffer_lines = lines
-    ; cursor = { Freight_effect.Cursor.row = 1; col = 0 }
+    ; cursor = { Freight_effect.Cursor.row; col = 0 }
     ; curl_result = Ok output
     ; env = Freight.Env.empty
     ; fork_mode = `Run_immediately
@@ -554,6 +554,18 @@ let test_freight_run_unresolved_plain_var _ =
   assert_bool "does not run curl" (not (has_run_curl calls));
   assert_bool "explains where plain vars come from"
     (shows_line_containing "{{host}}: not set by an @host declaration, .env / .env.local" calls)
+
+let test_freight_run_unresolved_forward_declaration _ =
+  let calls =
+    run_with_output ~row:2 (State.create ())
+      ~lines:[ "@host = {{stage}}.example.test"; "@stage = staging"; "GET https://{{host}}/x" ]
+      ~output:""
+  in
+  assert_bool "does not run curl" (not (has_run_curl calls));
+  assert_bool "says the declaration comes too late"
+    (shows_line_containing
+       "{{stage}}: @stage is declared, but after the declaration that uses it"
+       calls)
 
 let test_freight_run_chaining_nested_field _ =
   let preview_output =
@@ -1440,6 +1452,7 @@ let suite =
     ; "freight_run chains plain-text body" >:: test_freight_run_chains_plain_text_body
     ; "freight_run unresolved lists json keys" >:: test_freight_run_unresolved_lists_json_keys
     ; "freight_run unresolved plain var" >:: test_freight_run_unresolved_plain_var
+    ; "freight_run unresolved forward declaration" >:: test_freight_run_unresolved_forward_declaration
     ; "freight_run chaining survives across runs" >:: test_freight_run_chaining_survives_across_runs
     ; "freight_run chaining nested field" >:: test_freight_run_chaining_nested_field
     ; "freight_run save refuses clobber" >:: test_freight_run_save_refuses_clobber

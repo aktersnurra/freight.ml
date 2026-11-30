@@ -198,8 +198,22 @@ other buffers. Declaration lines inside request bodies remain body text. Request
 in a declarations-only block.
 
 Names may contain letters, digits, `_`, `-`, and `.`. Values are trimmed, may be
-empty, and may contain `=`. Like `.env` values, they are literal: substitution is
-a single pass, so references inside declaration values are not expanded.
+empty, and may contain `=`.
+
+A declaration value may reference declarations **above** it in the file:
+
+```http
+@stage = staging
+@host = {{stage}}.example.com
+@baseUrl = https://{{host}}/v2
+# extend the previous value
+@baseUrl = {{baseUrl}}/beta
+```
+
+Only earlier declarations are expanded, so cycles can't happen. A reference to a
+later declaration, a `.env` variable or anything else stays literal, and the
+request then fails fast with an error naming it. Expansion is a single pass:
+an inserted value is never re-scanned for further `{{…}}`.
 
 ### Multipart uploads
 

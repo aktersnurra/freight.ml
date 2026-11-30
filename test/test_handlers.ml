@@ -549,7 +549,7 @@ let test_freight_run_unresolved_lists_json_keys _ =
 
 let test_freight_run_unresolved_plain_var _ =
   let calls =
-    run_with_output (State.create ()) ~lines:[ "GET https://{{host}}/x" ] ~output:""
+    run_with_output (State.create ()) ~lines:[ "# @name x"; "GET https://{{host}}/x" ] ~output:""
   in
   assert_bool "does not run curl" (not (has_run_curl calls));
   assert_bool "explains where plain vars come from"

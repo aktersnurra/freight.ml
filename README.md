@@ -210,10 +210,16 @@ A declaration value may reference declarations **above** it in the file:
 @baseUrl = {{baseUrl}}/beta
 ```
 
-Only earlier declarations are expanded, so cycles can't happen. A reference to a
-later declaration, a `.env` variable or anything else stays literal, and the
-request then fails fast with an error naming it. Expansion is a single pass:
-an inserted value is never re-scanned for further `{{…}}`.
+Only earlier `@` declarations are expanded, so cycles can't happen. A reference
+to a later declaration, a `.env` variable, a generated value (`{{$uuid}}`) or a
+response stays literal, and the request fails fast with an error naming the
+declaration it came from — use such references in the request itself instead.
+Expansion is a single pass: an inserted value is never re-scanned for further
+`{{…}}`.
+
+Each value is fixed where it is declared. With `@host = a`, then
+`@url = {{host}}/x`, then `@host = b`, a request sees `{{url}}` as `a/x` but
+`{{host}}` as `b` (the last declaration of a name wins).
 
 ### Multipart uploads
 

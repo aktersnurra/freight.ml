@@ -1553,6 +1553,17 @@ let test_explain_long_key_list_truncated _ =
   let store = store_of ~name:"big" ~body:("{" ^ String.concat "," fields ^ "}") ~headers:[] in
   assert_mentions (explain store "big.response.body.nope") [ "k09"; "(5 more)" ]
 
+let test_json_path_negative_index_is_total _ =
+  let json = Yojson.Safe.from_string {|{"items":[1,2]}|} in
+  assert_equal None (Freight.Json_path.lookup json (Freight.Json_path.parse "items[-1]"));
+  assert_equal None (Freight.Json_path.lookup json (Freight.Json_path.parse "items.-1"))
+
+let test_response_store_negative_index_is_total _ =
+  let store = store_of ~name:"list" ~body:{|{"items":[1,2]}|} ~headers:[] in
+  assert_equal None (Freight.Response_store.source store "list.response.body.items[-1]");
+  assert_bool "explains without raising"
+    (Freight.Response_store.explain store "list.response.body.items[-1]" <> None)
+
 let test_substitute_request_with_resolver _ =
   let store = Freight.Response_store.record ~name:"login"
       (store_response ~body:{|{"data":{"id":"xyz"}}|} ~headers:[])
@@ -1884,6 +1895,8 @@ let suite =
          "explain_not_a_response_ref" >:: test_explain_not_a_response_ref;
          "explain_resolved_ref" >:: test_explain_resolved_ref;
          "explain_long_key_list_truncated" >:: test_explain_long_key_list_truncated;
+         "json_path_negative_index_is_total" >:: test_json_path_negative_index_is_total;
+         "response_store_negative_index_is_total" >:: test_response_store_negative_index_is_total;
          "substitute_request_with_resolver" >:: test_substitute_request_with_resolver;
          "unresolved_request_with_resolver" >:: test_unresolved_request_with_resolver;
        ]

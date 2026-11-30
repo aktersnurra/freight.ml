@@ -471,13 +471,14 @@ let test_freight_run_chaining_survives_across_runs _ =
         | _ -> false)
        calls)
 
-let run_with_output ?(row = 1) state ~lines ~output =
+let run_with_output ?(row = 1) ?(env = Freight.Env.empty) state ~lines ~output =
   let config =
     { Test_runtime_fake.default_config with
       buffer_lines = lines
+    ; buffer_dir = Some "/tmp/does-not-exist"
     ; cursor = { Freight_effect.Cursor.row; col = 0 }
     ; curl_result = Ok output
-    ; env = Freight.Env.empty
+    ; env
     ; fork_mode = `Run_immediately
     }
   in
@@ -564,8 +565,31 @@ let test_freight_run_unresolved_forward_declaration _ =
   assert_bool "does not run curl" (not (has_run_curl calls));
   assert_bool "says the declaration comes too late"
     (shows_line_containing
-       "{{stage}}: @stage is declared, but after the declaration that uses it"
+       "{{stage}}: comes from the value of @host, and @stage is not declared before it"
        calls)
+
+let assert_reason ?env ?(state = State.create ()) ~lines expected =
+  let calls = run_with_output ~row:(List.length lines - 1) ?env state ~lines ~output:"" in
+  assert_bool "does not run curl" (not (has_run_curl calls));
+  assert_bool ("shows: " ^ expected) (shows_line_containing expected calls)
+
+let test_unresolved_env_ref_inside_declaration _ =
+  assert_reason
+    ~env:(Freight.Env.of_list [ ("host", "h.test") ])
+    ~lines:[ "@url = https://{{host}}/x"; "GET {{url}}" ]
+    "{{host}}: comes from the value of @url — @ declarations only expand earlier \
+     @ declarations, not .env, generated or response values; use {{host}} in \
+     the request directly"
+
+let test_unresolved_generated_ref_inside_declaration _ =
+  assert_reason
+    ~lines:[ "@id = {{$uuid}}"; "GET https://a.test/{{id}}" ]
+    "{{$uuid}}: comes from the value of @id"
+
+let test_unresolved_self_reference _ =
+  assert_reason
+    ~lines:[ "@base = {{base}}/v2"; "GET https://a.test{{base}}" ]
+    "{{base}}: comes from the value of @base, and @base is not declared before it"
 
 let test_freight_run_chaining_nested_field _ =
   let preview_output =
@@ -1453,6 +1477,9 @@ let suite =
     ; "freight_run unresolved lists json keys" >:: test_freight_run_unresolved_lists_json_keys
     ; "freight_run unresolved plain var" >:: test_freight_run_unresolved_plain_var
     ; "freight_run unresolved forward declaration" >:: test_freight_run_unresolved_forward_declaration
+    ; "unresolved env ref inside declaration" >:: test_unresolved_env_ref_inside_declaration
+    ; "unresolved generated ref inside declaration" >:: test_unresolved_generated_ref_inside_declaration
+    ; "unresolved self reference" >:: test_unresolved_self_reference
     ; "freight_run chaining survives across runs" >:: test_freight_run_chaining_survives_across_runs
     ; "freight_run chaining nested field" >:: test_freight_run_chaining_nested_field
     ; "freight_run save refuses clobber" >:: test_freight_run_save_refuses_clobber

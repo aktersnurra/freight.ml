@@ -92,7 +92,7 @@ let rec explain_path name prefix json steps =
             (Printf.sprintf "no key %S at %s of %s (%s)" key (where prefix) body
                (contents json)))
   | (Json_path.Index i as step) :: rest, `List items -> (
-      match List.nth_opt items i with
+      match if i < 0 then None else List.nth_opt items i with
       | Some next -> explain_path name (extend prefix step) next rest
       | None ->
           Some

@@ -1,0 +1,56 @@
+name: Tag release
+
+# Publishing a release = merging a version bump of M.version in
+# lua/freight/install.lua to master. On every push to master this checks
+# whether the tag for that version exists; if not, it tags the pushed commit
+# and runs the release build.
+#
+# A tag pushed with GITHUB_TOKEN does not trigger other workflows (GitHub
+# blocks that to prevent loops), so release.yml is called directly below
+# instead of relying on its `push: tags` trigger.
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tag-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create tag for a new version
+        id: tag
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^M\.version = "\(.*\)"$/\1/p' lua/freight/install.lua)
+          if ! [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=lua/freight/install.lua::cannot read M.version (got '$version')"
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$version" >/dev/null; then
+            echo "$version is already tagged; nothing to release."
+            exit 0
+          fi
+          git tag "$version" "$GITHUB_SHA"
+          git push origin "refs/tags/$version"
+          echo "Tagged $GITHUB_SHA as $version."
+          echo "tag=$version" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    permissions:
+      contents: write

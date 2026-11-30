@@ -9,6 +9,13 @@ on:
       tag:
         description: "Tag to build and release (e.g. v0.1.0)"
         required: true
+  # Called by tag.yml after it tags a version bump on master.
+  workflow_call:
+    inputs:
+      tag:
+        description: "Tag to build and release (e.g. v0.1.0)"
+        type: string
+        required: true
 
 permissions:
   contents: write

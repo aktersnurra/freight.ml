@@ -175,6 +175,15 @@ error with a line number.
   a real failure. Retry the exact command with the sandbox disabled.
 - Conventional Commits (`feat(scope):`, `fix(scope):`, `refactor(scope):`).
 
+## Releasing
+
+Releasing means bumping `M.version` in `lua/freight/install.lua` (plus a
+`CHANGELOG.md` entry) and merging to `master`. `.github/workflows/tag.yml` runs on
+every push to `master`: if that version has no tag yet, it tags the commit and
+calls `release.yml`, which builds the binaries and publishes the GitHub release.
+Don't push the tag by hand as well. A manually pushed `v*` tag still works on
+its own (the tag workflow then sees it exists and does nothing).
+
 ## Running it in Neovim (why "my fix didn't work")
 
 nvim does not run this repo directly. A plugin manager (lazy.nvim) keeps its **own

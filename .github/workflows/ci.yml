@@ -42,3 +42,6 @@ jobs:
 
       - name: Headless :FreightRun e2e
         run: bash test/nvim_e2e.sh
+
+      - name: Binary selection (release / outdated / dev)
+        run: bash test/nvim_resolve.sh

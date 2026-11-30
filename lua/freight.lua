@@ -8,29 +8,41 @@ local function dev_executable()
   return plugin_root .. "/_build/default/bin/main.exe"
 end
 
--- g:freight_executable wins, then a downloaded release binary, then a local
--- `dune build` tree. The dev tree is preferred over a release binary only when
--- no release binary is installed, so a working-copy build never shadows a
--- deliberate install.
-local function resolve_executable()
+-- Which binary to run, and why:
+--   "override" — g:freight_executable.
+--   "release"  — a downloaded release binary stamped with this plugin's version.
+--   "outdated" — a downloaded release binary for a DIFFERENT version (the plugin
+--                was updated). start() downloads the matching one; it never
+--                falls through to a local `dune build`, which after a plugin
+--                update is typically just as old and would run silently.
+--   "dev"      — a local `dune build` tree, used only when no release binary
+--                was ever installed (the dev loop).
+--   "missing"  — nothing usable: the install path, so errors and :checkhealth
+--                point at where the binary is supposed to land.
+local function resolve()
   local g_exe = vim.g.freight_executable
   if g_exe and g_exe ~= "" then
-    return g_exe
+    return g_exe, "override"
   end
 
   local install = require("freight.install")
   if install.is_installed() then
-    return install.binary_path()
+    return install.binary_path(), "release"
+  end
+  if install.installed_version() ~= nil then
+    return install.binary_path(), "outdated"
   end
 
   local dev = dev_executable()
   if vim.fn.filereadable(dev) == 1 then
-    return dev
+    return dev, "dev"
   end
 
-  -- Nothing built and nothing installed: name the install path so the error
-  -- and :checkhealth point at where the binary is supposed to land.
-  return install.binary_path()
+  return install.binary_path(), "missing"
+end
+
+local function resolve_executable()
+  return (resolve())
 end
 
 -- True when the resolved binary is the in-repo `dune build` output, which is
@@ -77,21 +89,34 @@ function M.start()
     vim.notify("freight: already running (channel " .. job_id .. ")")
     return
   end
-  local exe = resolve_executable()
-  if vim.fn.filereadable(exe) == 0 then
-    -- Lazy fallback for installs that skipped the `build` hook: fetch the
-    -- release binary once, then continue.
+  local exe, kind = resolve()
+  if kind == "outdated" or kind == "missing" then
+    -- Fetch the release binary for this plugin version: the lazy fallback for
+    -- installs that skipped the `build` hook, and the upgrade path after a
+    -- plugin update left an older binary installed.
     local install = require("freight.install")
+    local previous = install.installed_version()
     local ok, msg = install.install()
-    if not ok then
+    if ok then
+      if kind == "outdated" then
+        msg = msg .. " (replacing " .. previous .. ")"
+      end
+      vim.notify(msg)
+      exe = install.binary_path()
+    elseif vim.fn.filereadable(dev_executable()) == 1 then
+      exe = dev_executable()
+      vim.notify(
+        msg .. "\nfreight: falling back to the local build at " .. exe
+          .. " — it may be out of date; run `dune build` or :FreightInstall!",
+        vim.log.levels.WARN
+      )
+    else
       vim.notify(
         msg .. "\nRun `dune build` in the plugin repo or set g:freight_executable.",
         vim.log.levels.ERROR
       )
       return
     end
-    vim.notify(msg)
-    exe = resolve_executable()
     if vim.fn.filereadable(exe) == 0 then
       vim.notify("freight: executable still not found at " .. exe, vim.log.levels.ERROR)
       return

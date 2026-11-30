@@ -69,7 +69,10 @@ dune build
 ```
 
 A local `_build/default/bin/main.exe` is used automatically when no release
-binary is installed, so the dev loop needs no extra configuration.
+binary has been installed, so the dev loop needs no extra configuration. Once a
+release binary is installed, it always wins: after a plugin update changes the
+expected version, starting freight (or `:FreightRestart`) downloads the matching
+binary rather than falling back to a local build that may be just as old.
 
 The plugin auto-starts the OCaml process when you open a `*.http` or `*.rest`
 file. To start it manually:

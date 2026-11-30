@@ -405,8 +405,9 @@ let test_freight_run_unresolved_var_does_not_curl _ =
       Handlers.freight_run (State.create ())
   in
   let message =
-    "Unresolved variables: preview.response.body.id — run the request that \
-     defines them first, or add them to .env."
+    "  {{preview.response.body.id}}: no stored response named \"preview\" — run \
+     the `# @name preview` request first; responses are kept only until \
+     :FreightRestart (no responses are stored yet)"
   in
   let shows_line line calls =
     has_call
@@ -469,6 +470,90 @@ let test_freight_run_chaining_survives_across_runs _ =
           List.mem "https://example.com/abc123/apply" invocation.Freight.Executor.args
         | _ -> false)
        calls)
+
+let run_with_output state ~lines ~output =
+  let config =
+    { Test_runtime_fake.default_config with
+      buffer_lines = lines
+    ; cursor = { Freight_effect.Cursor.row = 1; col = 0 }
+    ; curl_result = Ok output
+    ; env = Freight.Env.empty
+    ; fork_mode = `Run_immediately
+    }
+  in
+  snd (Test_runtime_fake.run config @@ fun () -> Handlers.freight_run state)
+
+let shows_line_containing sub calls =
+  let contains s =
+    let n = String.length sub and m = String.length s in
+    let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in
+    go 0
+  in
+  has_call
+    (function
+     | Test_runtime_fake.Show_scratch v -> List.exists contains v.lines
+     | Test_runtime_fake.Update_scratch (_, v) -> List.exists contains v.lines
+     | _ -> false)
+    calls
+
+let test_freight_run_chains_plain_text_body _ =
+  let token_output =
+    "HTTP/1.1 200 OK\r\n\
+     Content-Type: text/plain\r\n\
+     \r\n\
+     tok-123\n\
+     200\n\
+     0.010"
+  in
+  let state = State.create () in
+  ignore
+    (run_with_output state ~lines:[ "# @name auth"; "POST https://example.com/token" ]
+       ~output:token_output);
+  let calls =
+    run_with_output state
+      ~lines:
+        [ "# @name me"; "GET https://example.com/me"; "Authorization: Bearer {{auth.response.body}}" ]
+      ~output:token_output
+  in
+  assert_bool "curl sent the raw token"
+    (has_call
+       (function
+        | Test_runtime_fake.Run_curl invocation ->
+          List.mem "Authorization: Bearer tok-123" invocation.Freight.Executor.args
+        | _ -> false)
+       calls)
+
+let test_freight_run_unresolved_lists_json_keys _ =
+  let auth_output =
+    "HTTP/1.1 200 OK\r\n\
+     Content-Type: application/json\r\n\
+     \r\n\
+     {\"access_token\":\"x\"}\n\
+     200\n\
+     0.010"
+  in
+  let state = State.create () in
+  ignore
+    (run_with_output state ~lines:[ "# @name auth"; "POST https://example.com/token" ]
+       ~output:auth_output);
+  let calls =
+    run_with_output state
+      ~lines:[ "# @name me"; "GET https://example.com/{{auth.response.body.token}}" ]
+      ~output:auth_output
+  in
+  assert_bool "does not run curl" (not (has_run_curl calls));
+  assert_bool "names the available keys"
+    (shows_line_containing
+       "no key \"token\" at the top level of the \"auth\" response body (keys: access_token)"
+       calls)
+
+let test_freight_run_unresolved_plain_var _ =
+  let calls =
+    run_with_output (State.create ()) ~lines:[ "GET https://{{host}}/x" ] ~output:""
+  in
+  assert_bool "does not run curl" (not (has_run_curl calls));
+  assert_bool "explains where plain vars come from"
+    (shows_line_containing "{{host}}: not set by an @host declaration, .env / .env.local" calls)
 
 let test_freight_run_chaining_nested_field _ =
   let preview_output =
@@ -1352,6 +1437,9 @@ let suite =
     ; "freight_run_all assertion failure is failed" >:: test_freight_run_all_assertion_failure_is_failed
     ; "freight_run_all assertion pass is success" >:: test_freight_run_all_assertion_pass_is_success
     ; "freight_run unresolved var does not curl" >:: test_freight_run_unresolved_var_does_not_curl
+    ; "freight_run chains plain-text body" >:: test_freight_run_chains_plain_text_body
+    ; "freight_run unresolved lists json keys" >:: test_freight_run_unresolved_lists_json_keys
+    ; "freight_run unresolved plain var" >:: test_freight_run_unresolved_plain_var
     ; "freight_run chaining survives across runs" >:: test_freight_run_chaining_survives_across_runs
     ; "freight_run chaining nested field" >:: test_freight_run_chaining_nested_field
     ; "freight_run save refuses clobber" >:: test_freight_run_save_refuses_clobber

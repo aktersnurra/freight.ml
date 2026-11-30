@@ -334,6 +334,24 @@ Paths use dotted keys, `[n]` or `.n` array indices, and resolve lazily against
 the stored response. A path that is missing or points at a non-scalar reports as
 an unresolved variable — the request fails fast instead of shelling out to curl.
 
+A body that isn't JSON (say, a token endpoint that returns a bare string) is
+available whole, trimmed, as `{{name.response.body}}`:
+
+```http
+# @name auth
+POST {{BASE_URL}}/token
+
+###
+
+GET {{BASE_URL}}/me
+Authorization: Bearer {{auth.response.body}}
+```
+
+When a reference can't be resolved, the error says why, one line per variable:
+no stored response under that name (it wasn't run, or `:FreightRestart` cleared
+it), a non-JSON or empty body, a missing key or index (with the keys or length
+available where the path stopped), or a missing header (with the headers present).
+
 ## Architecture
 
 freight.ml uses three cleanly separated layers:

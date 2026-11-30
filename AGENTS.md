@@ -103,7 +103,12 @@ for single-run and the run-all loop):
 3. **Response chaining** — `Response_store.source` (`lib/response_store.ml`):
    `{{name.response.body.<jsonpath>}}` (nested + arrays via `Json_path`:
    `data.items[0].id`, `.n` or `[n]`) and `{{name.response.headers.<h>}}`
-   (case-insensitive). Lives in `State.responses`, updated by `record_response`.
+   (case-insensitive). A non-JSON body is available whole (trimmed) via the
+   empty path `{{name.response.body}}`. `Response_store.explain` says *why* a
+   response ref failed (no stored response / non-JSON or empty body / missing
+   key with the keys listed / missing header); `handlers.ml`'s `unresolved_reason`
+   uses it to build the per-variable error.
+   Lives in `State.responses`, updated by `record_response`.
    Do **not** reintroduce flat-env injection of `*.response.*` keys.
 4. **File variables** — `@name = value` in request preambles, including a
    declarations-only block before the first `###`. Parsed into `Ast.http_file.variables`,
